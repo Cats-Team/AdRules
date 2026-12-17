@@ -3,13 +3,15 @@ name: Deploy static content to Pages
 on:
   workflow_run:
     workflows: ["Update Rules"]
-    types: [ completed ]
-  workflow_dispatch:         
+    types: [completed]
+    #branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
   pages: write
   id-token: write
+  actions: read
 
 concurrency:
   group: "pages"
@@ -17,6 +19,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -24,18 +27,36 @@ jobs:
 
     steps:
       - name: Checkout main branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: main           # 强制拉取 main 分支
 
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: '.'           # 上传整个仓库内容
+          # include-hidden-files: true   # 若站点依赖 .nojekyll 等点文件再打开
+
+      - name: Wait for artifact visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 12); do
+            count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
+              --jq '[.artifacts[] | select(.name=="github-pages" and .expired==false)] | length')
+            if [ "$count" -ge 1 ]; then
+              echo "github-pages artifact is visible"
+              exit 0
+            fi
+            echo "waiting for artifact... ($i/12)"
+            sleep 5
+          done
+          echo "github-pages artifact not visible after 60s" >&2
+          exit 1
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
